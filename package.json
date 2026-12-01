@@ -1,0 +1,14 @@
+{
+  "name": "household-ledger",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/migrate.mjs",
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.3.14",
+    "pg": "^8.16.3"
+  }
+}
