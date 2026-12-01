@@ -1,5 +1,6 @@
 const STORAGE_KEY = "gagye.entries.v1";
 const SHARED_UPLOAD_KEY = "gagye.shared-upload.v1";
+const CODE_KEY = "gagye.house-code.v1";
 const MIN_YEAR = 2000;
 const MAX_YEAR = 2100;
 const CYCLES = ["none", "daily", "weekly", "biweekly", "monthly", "yearly"];
@@ -53,12 +54,15 @@ const emptyEl = document.querySelector("#empty");
 const countEl = document.querySelector("#entry-count");
 const errorEl = document.querySelector("#form-error");
 const statusEl = document.querySelector("#sync-status");
+const codeForm = document.querySelector("#code-form");
+const codeInput = document.querySelector("#house-code");
+const codeError = document.querySelector("#code-error");
 const submitButton = form.querySelector("button[type=submit]");
 const dateInput = document.querySelector("#entry-date");
 const amountInput = document.querySelector("#entry-amount");
 const cycleInput = document.querySelector("#entry-cycle");
 
-let entries = loadEntries();
+let entries = [];
 
 function loadEntries() {
   let list = [];
@@ -514,9 +518,32 @@ async function readJson(response) {
   }
 }
 
+function houseCode() {
+  return localStorage.getItem(CODE_KEY) || "";
+}
+
+function authHeaders(extra) {
+  return {
+    "x-household-code": houseCode(),
+    "x-gagye-request": "1",
+    ...extra,
+  };
+}
+
+function showCodeError(message) {
+  codeError.textContent = message;
+  codeError.hidden = message.length === 0;
+}
+
 async function pullEntries() {
-  const response = await fetch("/api/entries", { cache: "no-store" });
-  if (!response.ok) throw new Error("pull");
+  const response = await fetch("/api/entries", { cache: "no-store", headers: authHeaders() });
+  if (!response.ok) {
+    const body = await readJson(response);
+    const error = new Error("pull");
+    error.status = response.status;
+    error.detail = body && typeof body.error === "string" ? body.error : "";
+    throw error;
+  }
   const body = await readJson(response);
   if (!body || !Array.isArray(body.entries)) throw new Error("pull");
   return body.entries.filter(isValidEntry);
@@ -525,15 +552,13 @@ async function pullEntries() {
 async function postEntries(payload) {
   const response = await fetch("/api/entries", {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-gagye-request": "1",
-    },
+    headers: authHeaders({ "content-type": "application/json" }),
     body: JSON.stringify(payload),
   });
   if (response.ok) return;
   const body = await readJson(response);
   const error = new Error("post");
+  error.status = response.status;
   error.detail = body && typeof body.error === "string" ? body.error : "";
   throw error;
 }
@@ -550,15 +575,48 @@ async function connectShared() {
   setStatus("가계부를 맞추는 중입니다.");
   let remote = await pullEntries();
   if (localStorage.getItem(SHARED_UPLOAD_KEY) !== "1") {
+    const current = entries;
+    entries = loadEntries();
     await uploadMissing(remote);
+    entries = current;
     localStorage.setItem(SHARED_UPLOAD_KEY, "1");
     remote = await pullEntries();
   }
   entries = remote;
   saveEntries();
   shared = true;
-  setStatus("초대한 사람과 같은 가계부를 보고 있습니다.");
+  codeForm.hidden = true;
+  for (const part of document.querySelectorAll("[data-gated]")) part.hidden = false;
+  setStatus("암호를 아는 사람과 같은 가계부를 보고 있습니다.");
   render();
+}
+
+async function enterHouse() {
+  showCodeError("");
+  try {
+    await connectShared();
+  } catch (error) {
+    shared = false;
+    codeForm.hidden = false;
+    for (const part of document.querySelectorAll("[data-gated]")) part.hidden = true;
+    if (error.status === 401) {
+      localStorage.removeItem(CODE_KEY);
+      showCodeError("집 암호가 맞지 않습니다.");
+      setStatus("집 암호를 아는 사람만 같은 가계부를 엽니다.");
+      return;
+    }
+    if (error.status === 503) {
+      showCodeError("집 암호가 아직 설정되지 않았습니다.");
+      setStatus("앱 비밀값에 집 암호를 넣은 뒤 다시 배포해야 합니다.");
+      return;
+    }
+    if (error.status === 429) {
+      showCodeError("시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요.");
+      return;
+    }
+    showCodeError("가계부에 연결하지 못했습니다.");
+    setStatus("지금은 연결할 수 없습니다.");
+  }
 }
 
 async function refreshShared() {
@@ -588,7 +646,7 @@ async function removeEntry(id) {
     try {
       const response = await fetch(`/api/entries?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
-        headers: { "x-gagye-request": "1" },
+        headers: authHeaders(),
       });
       if (!response.ok) {
         showError("함께 쓰는 가계부에서 지우지 못했습니다.");
@@ -619,6 +677,10 @@ amountInput.addEventListener("blur", () => {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   showError("");
+  if (!shared) {
+    showError("먼저 집 암호로 들어가 주세요.");
+    return;
+  }
 
   const data = new FormData(form);
   const type = data.get("type") === "income" ? "income" : "expense";
@@ -706,15 +768,19 @@ window.addEventListener("hashchange", () => {
 
 const initial = parseHash() || currentMonth();
 goToMonth(initial.year, initial.monthIndex, true);
-connectShared().catch(() => {
-  if (localStorage.getItem(SHARED_UPLOAD_KEY) !== "1") {
-    entries = mergeSeeded(entries);
-    saveEntries();
-    render();
+codeForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const code = codeInput.value.trim();
+  if (code.length < 1) {
+    showCodeError("집 암호를 입력해 주세요.");
+    return;
   }
-  shared = false;
-  setStatus("지금은 이 브라우저에만 저장됩니다. 다른 사람에게는 보이지 않습니다.");
+  localStorage.setItem(CODE_KEY, code);
+  codeInput.value = "";
+  enterHouse();
 });
+if (houseCode()) enterHouse();
+else setStatus("집 암호를 입력하면 같은 가계부가 열립니다.");
 setInterval(() => {
   refreshShared();
 }, 20000);

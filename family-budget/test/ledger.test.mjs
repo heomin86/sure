@@ -4,6 +4,8 @@ import { DELETE, GET, POST } from "../api/entries.js";
 import { addEntries, entryFromClient, listEntries } from "../lib/ledger.js";
 
 const origin = "http://127.0.0.1:4173";
+const houseCode = "correct-horse-battery";
+process.env.HOUSEHOLD_CODE = houseCode;
 
 test("one household book is shared inside a stage and kept out of the other", async () => {
   const before = await listEntries("production");
@@ -32,12 +34,17 @@ test("one household book is shared inside a stage and kept out of the other", as
 
   const created = await POST(writeRequest("POST", { entry }));
   assert.equal(created.status, 201);
-  const listed = await GET(new Request(`${origin}/api/entries`));
+  const listed = await GET(writeRequest("GET"));
   assert.equal(listed.status, 200);
   const body = await listed.json();
   assert.equal(body.entries.some((item) => item.id === entry.id), true);
 
-  const blocked = await POST(writeRequest("POST", { entry: { ...entry, id: "test-blocked" } }, {}));
+  const missing = await GET(writeRequest("GET", null, { "x-gagye-request": "1" }));
+  assert.equal(missing.status, 401);
+  const wrong = await GET(writeRequest("GET", null, { "x-household-code": "not-the-code", "x-gagye-request": "1" }));
+  assert.equal(wrong.status, 401);
+
+  const blocked = await POST(writeRequest("POST", { entry: { ...entry, id: "test-blocked" } }, { "x-household-code": houseCode }));
   assert.equal(blocked.status, 403);
 
   const removed = await DELETE(writeRequest("DELETE", null, undefined, `${origin}/api/entries?id=${entry.id}`));
@@ -46,7 +53,7 @@ test("one household book is shared inside a stage and kept out of the other", as
   assert.equal(after.some((item) => item.id === entry.id), false);
 });
 
-function writeRequest(method, payload, headers = { "x-gagye-request": "1", origin }, url = `${origin}/api/entries`) {
+function writeRequest(method, payload, headers = { "x-gagye-request": "1", "x-household-code": houseCode, origin }, url = `${origin}/api/entries`) {
   return new Request(url, {
     method,
     headers: {

@@ -1,7 +1,7 @@
-// One shared household book: every verified viewer may read and change the same entries.
-// Preview keeps a separate copy so a preview host never writes the live book.
-import { requireIdentity } from "../cursor/identity.js";
-import { addEntries, entryFromClient, ledgerStage, listEntries, removeEntry } from "../lib/ledger.js";
+// Anyone who knows the household code may read and change the one shared book.
+// A preview host keeps a separate copy so it does not write the live book.
+import { authorize } from "../lib/access.js";
+import { addEntries, entryFromClient, listEntries, removeEntry } from "../lib/ledger.js";
 
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -13,10 +13,10 @@ const MAX_BODY = 80_000;
 const MAX_BATCH = 200;
 
 export async function GET(request) {
-  const identity = await requireIdentity(request);
-  if (identity instanceof Response) return identity;
+  const access = await authorize(request);
+  if (!access.ok) return denied(access.status);
   try {
-    const entries = await listEntries(ledgerStage(identity));
+    const entries = await listEntries(access.stage);
     return Response.json({ entries }, { headers: JSON_HEADERS });
   } catch (error) {
     return fail(error);
@@ -24,15 +24,15 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  const identity = await requireIdentity(request);
-  if (identity instanceof Response) return identity;
+  const access = await authorize(request);
+  if (!access.ok) return denied(access.status);
   if (!allowedWrite(request)) return json({ error: "이 요청은 받을 수 없습니다." }, 403);
   const body = await readBody(request);
   if (body.error) return json({ error: body.error }, body.status);
   const items = itemsFrom(body.value);
   if (!items) return json({ error: "기록을 확인해 주세요." }, 400);
   try {
-    const entries = await addEntries(ledgerStage(identity), items);
+    const entries = await addEntries(access.stage, items);
     return json({ entries }, 201);
   } catch (error) {
     if (error.code === "full") return json({ error: "가계부에 더 기록할 수 없습니다." }, 409);
@@ -41,16 +41,22 @@ export async function POST(request) {
 }
 
 export async function DELETE(request) {
-  const identity = await requireIdentity(request);
-  if (identity instanceof Response) return identity;
+  const access = await authorize(request);
+  if (!access.ok) return denied(access.status);
   if (!allowedWrite(request)) return json({ error: "이 요청은 받을 수 없습니다." }, 403);
   const id = new URL(request.url).searchParams.get("id") ?? "";
   try {
-    await removeEntry(ledgerStage(identity), id);
+    await removeEntry(access.stage, id);
     return new Response(null, { status: 204, headers: JSON_HEADERS });
   } catch (error) {
     return fail(error);
   }
+}
+
+function denied(status) {
+  if (status === 503) return json({ error: "집 암호가 아직 없습니다." }, 503);
+  if (status === 429) return json({ error: "시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요." }, 429);
+  return json({ error: "집 암호가 맞지 않습니다." }, 401);
 }
 
 function itemsFrom(value) {

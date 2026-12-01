@@ -12,10 +12,21 @@
     <main class="app">
       <header class="masthead">
         <h1>가계부</h1>
-        <p class="lede" id="sync-status" aria-live="polite">초대한 사람과 같은 가계부를 씁니다.</p>
+        <p class="lede" id="sync-status" aria-live="polite">집 암호를 아는 사람과 같은 가계부를 씁니다.</p>
       </header>
 
-      <section class="panel" aria-labelledby="month-label">
+      <form id="code-form" class="panel" autocomplete="off">
+        <input type="text" name="username" autocomplete="username" value="household" hidden>
+        <label class="field">
+          <span>집 암호</span>
+          <input type="password" id="house-code" name="houseCode" maxlength="200" autocomplete="current-password">
+        </label>
+        <p class="field-note">이 암호를 아는 사람만 같은 가계부를 엽니다.</p>
+        <p id="code-error" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="submit">들어가기</button>
+      </form>
+
+      <section class="panel" data-gated hidden aria-labelledby="month-label">
         <div class="month-bar">
           <button type="button" id="prev-month">이전 달</button>
           <h2 id="month-label">월</h2>
@@ -48,7 +59,7 @@
         </div>
       </section>
 
-      <form id="entry-form" class="panel" novalidate>
+      <form id="entry-form" class="panel" data-gated hidden novalidate>
         <fieldset class="type-toggle">
           <legend>구분</legend>
           <label>
@@ -117,7 +128,7 @@
         <button type="submit" class="submit">기록하기</button>
       </form>
 
-      <section class="panel" aria-labelledby="list-heading">
+      <section class="panel" data-gated hidden aria-labelledby="list-heading">
         <div class="list-head">
           <h2 id="list-heading">이 달의 기록</h2>
           <p id="entry-count">0건</p>
