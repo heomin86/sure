@@ -42,9 +42,29 @@ export function allowedWrite(request) {
   if (request.headers.get("x-gagye-request") !== "1") return false;
   const origin = request.headers.get("origin");
   if (!origin) return false;
+  let originHost = "";
   try {
-    return new URL(origin).origin === new URL(request.url).origin;
+    originHost = new URL(origin).host.toLowerCase();
   } catch {
     return false;
   }
+  // The published host rewrites the request URL to an internal name.
+  // The browser origin still matches the public host on Host or X-Forwarded-Host.
+  return requestHosts(request).has(originHost);
+}
+
+function requestHosts(request) {
+  const hosts = new Set();
+  const add = (value) => {
+    const host = String(value ?? "").split(",")[0].trim().toLowerCase();
+    if (host) hosts.add(host);
+  };
+  try {
+    add(new URL(request.url).host);
+  } catch {
+    // A request with no usable URL can still name its host in headers.
+  }
+  add(request.headers.get("host"));
+  add(request.headers.get("x-forwarded-host"));
+  return hosts;
 }

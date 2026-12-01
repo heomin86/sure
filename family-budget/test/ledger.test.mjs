@@ -37,6 +37,32 @@ test("only the provisioned address opens the book", async () => {
   });
   assert.ok(entry);
 
+  const throughProxy = await postShare(new Request("http://internal.local/api/share", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-gagye-request": "1",
+      origin: "https://family-budget-book.apps.grok.bot",
+      host: "internal.local",
+      "x-forwarded-host": "family-budget-book.apps.grok.bot",
+      "x-forwarded-for": "203.0.113.50",
+    },
+    body: JSON.stringify({ token }),
+  }));
+  assert.equal(throughProxy.status, 200);
+  const foreign = await postShare(new Request("http://internal.local/api/share", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-gagye-request": "1",
+      origin: "https://evil.example",
+      host: "internal.local",
+      "x-forwarded-host": "family-budget-book.apps.grok.bot",
+    },
+    body: JSON.stringify({ token }),
+  }));
+  assert.equal(foreign.status, 403);
+
   const husband = await postShare(call("POST", "/api/share", { payload: { token } }));
   assert.equal(husband.status, 200);
   assert.deepEqual(await husband.json(), { open: true });
