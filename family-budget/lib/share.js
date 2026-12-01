@@ -1,6 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "./db.js";
-import { STARTER_ENTRIES, addEntries } from "./ledger.js";
 
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 8;
@@ -39,44 +38,12 @@ export function attemptBucket(request) {
   return `share:${createHash("sha256").update(address).digest("hex").slice(0, 32)}`;
 }
 
-export async function createBook(stage) {
-  const existing = await linkFor(stage);
-  if (existing) return { ok: false, status: 409, error: "이미 만들어진 가계부입니다. 받은 주소로 열어 주세요." };
-  const prior = await sql("select id from households where stage = $1 order by created_at asc limit 1", [stage]);
-  const now = new Date().toISOString();
-  let householdId = prior[0]?.id ?? "";
-  if (!householdId) {
-    householdId = `h_${randomBytes(16).toString("hex")}`;
-    await sql("insert into households (id, stage, created_at) values ($1, $2, $3)", [householdId, stage, now]);
-    try {
-      await addEntries(householdId, stage, STARTER_ENTRIES);
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : "starter entries skipped");
-    }
-  }
-  const token = randomBytes(18).toString("base64url");
-  try {
-    await sql("insert into share_links (stage, household_id, token, created_at) values ($1, $2, $3, $4)", [
-      stage,
-      householdId,
-      token,
-      now,
-    ]);
-  } catch (error) {
-    if (error.code === "23505") {
-      return { ok: false, status: 409, error: "이미 만들어진 가계부입니다. 받은 주소로 열어 주세요." };
-    }
-    throw error;
-  }
-  return { ok: true, token };
-}
-
 export async function enterWithToken(stage, token, bucket) {
   const link = await linkFor(stage);
   const given = typeof token === "string" ? token.trim() : "";
-  if (link && given.length <= 80 && sameSecret(given, link.token)) {
+  if (link && given.length <= 80 && sameSecret(given, link.tokenHash)) {
     await clearFailures(bucket);
-    return { ok: true, token: link.token };
+    return { ok: true };
   }
   if (await tooManyAttempts(bucket)) {
     return { ok: false, status: 429, error: "시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요." };
@@ -110,13 +77,13 @@ export async function shareViewer(cookieToken, stage) {
   if (rows.length === 0 || rows[0].stage !== stage) return null;
   const link = await linkFor(stage);
   if (!link) return null;
-  return { stage, householdId: link.householdId, token: link.token };
+  return { stage, householdId: link.householdId };
 }
 
 async function linkFor(stage) {
-  const rows = await sql("select household_id, token from share_links where stage = $1", [stage]);
+  const rows = await sql("select household_id, token_hash from share_links where stage = $1", [stage]);
   if (rows.length === 0) return null;
-  return { householdId: rows[0].household_id, token: rows[0].token };
+  return { householdId: rows[0].household_id, tokenHash: rows[0].token_hash };
 }
 
 async function tooManyAttempts(bucket) {
@@ -146,11 +113,10 @@ async function clearFailures(bucket) {
   await sql("delete from auth_attempts where bucket = $1", [bucket]);
 }
 
-function sameSecret(given, stored) {
-  if (!given || !stored) return false;
-  const left = createHash("sha256").update(given).digest();
-  const right = createHash("sha256").update(stored).digest();
-  return timingSafeEqual(left, right);
+function sameSecret(given, storedHash) {
+  if (!given || typeof storedHash !== "string" || storedHash.length !== 64) return false;
+  const actual = createHash("sha256").update(given).digest("hex");
+  return timingSafeEqual(Buffer.from(actual), Buffer.from(storedHash));
 }
 
 function digest(value) {

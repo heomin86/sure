@@ -1,5 +1,6 @@
 const STORAGE_KEY = "gagye.entries.v1";
 const SHARED_UPLOAD_KEY = "gagye.shared-upload.v1";
+const ADDRESS_KEY = "gagye.share-address";
 const MIN_YEAR = 2000;
 const MAX_YEAR = 2100;
 const CYCLES = ["none", "daily", "weekly", "biweekly", "monthly", "yearly"];
@@ -56,7 +57,6 @@ const statusEl = document.querySelector("#sync-status");
 const gate = document.querySelector("#gate");
 const gateNote = document.querySelector("#gate-note");
 const gateError = document.querySelector("#gate-error");
-const createButton = document.querySelector("#create-book");
 const shareBox = document.querySelector("#share-box");
 const shareLink = document.querySelector("#share-link");
 const copyButton = document.querySelector("#copy-link");
@@ -518,6 +518,27 @@ function shareAddress(token) {
   return `${location.origin}${location.pathname}#s=${token}`;
 }
 
+function rememberAddress(token) {
+  if (!token) return;
+  try {
+    localStorage.setItem(ADDRESS_KEY, shareAddress(token));
+  } catch {
+    // The book still opens if this browser cannot store the address.
+  }
+}
+
+function savedToken() {
+  try {
+    const value = localStorage.getItem(ADDRESS_KEY) ?? "";
+    const marker = "#s=";
+    const index = value.lastIndexOf(marker);
+    if (index === -1) return "";
+    return value.slice(index + marker.length);
+  } catch {
+    return "";
+  }
+}
+
 function takeShareToken() {
   const params = new URLSearchParams(location.hash.replace(/^#/, ""));
   const token = params.get("s") || "";
@@ -558,17 +579,19 @@ function hideBook() {
 function showGate(message) {
   shared = false;
   if (gate) gate.hidden = false;
-  if (createButton) createButton.hidden = false;
   if (shareBox) shareBox.hidden = true;
   if (gateNote) gateNote.textContent = message;
   hideBook();
 }
 
 function showBook(token) {
-  if (createButton) createButton.hidden = true;
-  if (gateNote) gateNote.textContent = "이 주소를 아내에게 보내면 같은 가계부가 열립니다.";
-  if (shareLink && token) shareLink.value = shareAddress(token);
-  if (shareBox) shareBox.hidden = false;
+  if (token && shareLink) shareLink.value = shareAddress(token);
+  if (shareBox) shareBox.hidden = !token;
+  if (gateNote) {
+    gateNote.textContent = token
+      ? "이 주소를 아내에게 보내면 같은 가계부가 열립니다."
+      : "아내와 같은 가계부를 보고 있습니다.";
+  }
   for (const part of document.querySelectorAll("[data-gated]")) part.hidden = false;
 }
 
@@ -644,40 +667,20 @@ async function openBook(token) {
     shared = false;
     hideBook();
     if (shareBox) shareBox.hidden = true;
-    if (createButton) createButton.hidden = false;
     showGateError(error.detail || "가계부를 열지 못했습니다.");
     setStatus("지금은 열 수 없습니다.");
   }
 }
 
-async function createHousehold() {
-  showGateError("");
-  if (createButton) createButton.disabled = true;
-  try {
-    const { response, body } = await postJson("/api/share", {});
-    if (!response.ok || !body || typeof body.token !== "string") {
-      showGate(messageFrom(body, "가계부를 만들지 못했습니다."));
-      if (createButton) createButton.hidden = true;
-      showGateError(messageFrom(body, "가계부를 만들지 못했습니다."));
-      return;
-    }
-    await openBook(body.token);
-    setStatus("이 주소를 아내에게 보내 주세요.");
-  } catch {
-    showGateError("가계부를 만들지 못했습니다.");
-  } finally {
-    if (createButton) createButton.disabled = false;
-  }
-}
-
 async function enterFromToken(token) {
   const { response, body } = await postJson("/api/share", { token });
-  if (!response.ok || !body || typeof body.token !== "string") {
+  if (!response.ok || !body?.open) {
     showGate("아내에게 받은 주소로 다시 열어 주세요.");
     showGateError(messageFrom(body, "주소를 열지 못했습니다."));
     return;
   }
-  await openBook(body.token);
+  rememberAddress(token);
+  await openBook(token);
 }
 
 async function copyShareLink() {
@@ -704,11 +707,12 @@ async function logOut() {
   try {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(SHARED_UPLOAD_KEY);
+    localStorage.removeItem(ADDRESS_KEY);
     localStorage.removeItem("gagye.house-code.v1");
   } catch {
     // The book is still hidden if this browser cannot clear storage.
   }
-  showGate("버튼을 누르면 가계부가 생깁니다. 나온 주소를 아내에게 보내 주세요.");
+  showGate("받은 주소로 다시 열어 주세요.");
   setStatus("아내와 같이 쓰는 가계부입니다.");
   render();
 }
@@ -876,9 +880,6 @@ async function start() {
   try {
     const initial = parseHash() || currentMonth();
     goToMonth(initial.year, initial.monthIndex, true);
-    createButton?.addEventListener("click", () => {
-      createHousehold();
-    });
     copyButton?.addEventListener("click", () => {
       copyShareLink();
     });
@@ -891,8 +892,8 @@ async function start() {
     }
     const session = await fetch("/api/share", { cache: "no-store" });
     const body = await readJson(session);
-    if (session.ok && body?.open && typeof body.token === "string") await openBook(body.token);
-    else showGate("버튼을 누르면 가계부가 생깁니다. 나온 주소를 아내에게 보내 주세요.");
+    if (session.ok && body?.open) await openBook(savedToken());
+    else showGate("받은 주소로 열어 주세요.");
   } catch {
     setStatus("화면을 열었습니다.");
   }

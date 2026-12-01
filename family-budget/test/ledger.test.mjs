@@ -1,17 +1,28 @@
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import test from "node:test";
 import { DELETE, GET, POST } from "../api/entries.js";
 import { GET as getShare, POST as postShare } from "../api/share.js";
+import { sql } from "../lib/db.js";
 import { entryFromClient } from "../lib/ledger.js";
 
 const origin = "http://127.0.0.1:4173";
 
-test("the couple opens one book from the address they share", async () => {
+test("only the provisioned address opens the book", async () => {
   const locked = await GET(call("GET", "/api/entries"));
   assert.equal(locked.status, 401);
   const closed = await getShare(call("GET", "/api/share"));
-  assert.equal(closed.status, 200);
   assert.deepEqual(await closed.json(), { open: false });
+
+  const blocked = await postShare(call("POST", "/api/share", { payload: {} }));
+  assert.equal(blocked.status, 403);
+  assert.equal("token" in await blocked.json(), false);
+  assert.equal(blocked.headers.get("set-cookie"), null);
+
+  const token = randomBytes(32).toString("base64url");
+  const hash = createHash("sha256").update(token).digest("hex");
+  const updated = await sql("update share_links set token_hash = $1 where stage = 'production'", [hash]);
+  assert.ok(updated);
 
   const entry = entryFromClient({
     id: "test-shared-rent",
@@ -26,22 +37,20 @@ test("the couple opens one book from the address they share", async () => {
   });
   assert.ok(entry);
 
-  const created = await postShare(call("POST", "/api/share", { payload: {} }));
-  assert.equal(created.status, 200);
-  const createdBody = await created.json();
-  const husband = cookieFrom(created);
-  const listed = await GET(call("GET", "/api/entries", { cookie: husband }));
+  const husband = await postShare(call("POST", "/api/share", { payload: { token } }));
+  assert.equal(husband.status, 200);
+  assert.deepEqual(await husband.json(), { open: true });
+  const husbandCookie = cookieFrom(husband);
+  const opened = await getShare(call("GET", "/api/share", { cookie: husbandCookie }));
+  assert.deepEqual(await opened.json(), { open: true });
+  const listed = await GET(call("GET", "/api/entries", { cookie: husbandCookie }));
   assert.equal(listed.status, 200);
   assert.equal((await listed.json()).entries.some((item) => item.memo === "장보기"), true);
 
-  const again = await postShare(call("POST", "/api/share", { payload: {}, ip: "203.0.113.20" }));
-  assert.equal(again.status, 409);
-  assert.equal(again.headers.get("set-cookie"), null);
-
-  const saved = await POST(call("POST", "/api/entries", { cookie: husband, payload: { entry } }));
+  const saved = await POST(call("POST", "/api/entries", { cookie: husbandCookie, payload: { entry } }));
   assert.equal(saved.status, 201);
   const wife = await postShare(call("POST", "/api/share", {
-    payload: { token: createdBody.token },
+    payload: { token },
     ip: "203.0.113.30",
   }));
   assert.equal(wife.status, 200);
@@ -64,10 +73,11 @@ test("the couple opens one book from the address they share", async () => {
   }));
   assert.equal(exhausted.status, 429);
   const stillWorks = await postShare(call("POST", "/api/share", {
-    payload: { token: createdBody.token },
+    payload: { token },
     ip: "203.0.113.40",
   }));
   assert.equal(stillWorks.status, 200);
+  assert.deepEqual(await stillWorks.json(), { open: true });
 });
 
 function call(method, path, { payload = undefined, cookie = "", ip = "203.0.113.10", headers = {} } = {}) {

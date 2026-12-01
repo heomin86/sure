@@ -1,7 +1,6 @@
 import { bookStage, viewerFrom } from "../lib/access.js";
 import {
   attemptBucket,
-  createBook,
   createShareSession,
   deleteShareSession,
   enterWithToken,
@@ -15,7 +14,7 @@ export async function GET(request) {
   try {
     const viewer = await viewerFrom(request);
     if (!viewer) return json({ open: false });
-    return json({ open: true, token: viewer.token });
+    return json({ open: true });
   } catch (error) {
     return fail(error);
   }
@@ -25,16 +24,15 @@ export async function POST(request) {
   if (!allowedWrite(request)) return json({ error: "이 요청은 받을 수 없습니다." }, 403);
   const body = await readBody(request);
   if (body.error) return json({ error: body.error }, body.status);
+  const token = typeof body.value.token === "string" ? body.value.token.trim() : "";
+  if (!token) return json({ error: "받은 주소로 열어 주세요." }, 403);
   const bucket = attemptBucket(request);
   try {
     const stage = await bookStage(request);
-    const token = typeof body.value.token === "string" ? body.value.token : "";
-    const result = token
-      ? await enterWithToken(stage, token, bucket)
-      : await createBook(stage);
+    const result = await enterWithToken(stage, token, bucket);
     if (!result.ok) return json({ error: result.error }, result.status);
     const session = await createShareSession(stage);
-    return json({ open: true, token: result.token }, 200, { "set-cookie": sessionCookie(session, request) });
+    return json({ open: true }, 200, { "set-cookie": sessionCookie(session, request) });
   } catch (error) {
     return fail(error);
   }
