@@ -30,11 +30,11 @@ test("only the provisioned address opens the book", async () => {
 
   await provisionBook("production");
   const plain = await postShare(call("POST", "/api/share", { payload: {} }));
-  assert.equal(plain.status, 200);
-  assert.deepEqual(await plain.json(), { open: true });
-  const plainBook = await GET(call("GET", "/api/entries", { cookie: cookieFrom(plain) }));
-  assert.equal(plainBook.status, 200);
-  assert.equal((await plainBook.json()).entries.some((item) => item.memo === "장보기"), true);
+  assert.equal(plain.status, 403);
+  assert.equal("token" in await plain.json(), false);
+  assert.equal(plain.headers.get("set-cookie"), null);
+  const stillLocked = await GET(call("GET", "/api/entries"));
+  assert.equal(stillLocked.status, 401);
   const token = await deliveryToken("production");
   assert.equal(token.length, 43);
   const stored = await sql("select token_hash from share_links where stage = 'production'");

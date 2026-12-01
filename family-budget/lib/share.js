@@ -125,10 +125,6 @@ export async function shareViewer(cookieToken, stage) {
   return { stage, householdId: link.householdId };
 }
 
-export async function bookIsReady(stage) {
-  return (await linkFor(stage)) !== null;
-}
-
 async function linkFor(stage) {
   const rows = await sql("select household_id, token_hash from share_links where stage = $1", [stage]);
   if (rows.length === 0) return null;
