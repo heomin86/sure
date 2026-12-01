@@ -12,10 +12,23 @@
     <main class="app">
       <header class="masthead">
         <h1>가계부</h1>
-        <p class="lede" id="sync-status" aria-live="polite">초대한 사람과 같은 가계부를 씁니다.</p>
+        <p class="lede" id="sync-status" aria-live="polite">아내와 같이 쓰는 가계부입니다.</p>
       </header>
 
-      <section class="panel" aria-labelledby="month-label">
+      <section id="gate" class="panel">
+        <p class="field-note" id="gate-note">받은 주소로 열어 주세요. 그 주소가 있으면 가계부를 보고 고칠 수 있습니다.</p>
+        <p id="gate-error" class="form-error" role="alert" hidden></p>
+        <div id="share-box" hidden>
+          <label class="field">
+            <span>아내에게 보낼 주소</span>
+            <input type="text" id="share-link" readonly>
+          </label>
+          <button type="button" id="copy-link" class="submit">주소 복사</button>
+          <button type="button" id="logout-button" class="quiet">나가기</button>
+        </div>
+      </section>
+
+      <section class="panel" data-gated hidden aria-labelledby="month-label">
         <div class="month-bar">
           <button type="button" id="prev-month">이전 달</button>
           <h2 id="month-label">월</h2>
@@ -48,7 +61,7 @@
         </div>
       </section>
 
-      <form id="entry-form" class="panel" novalidate>
+      <form id="entry-form" class="panel" data-gated hidden novalidate>
         <fieldset class="type-toggle">
           <legend>구분</legend>
           <label>
@@ -117,7 +130,7 @@
         <button type="submit" class="submit">기록하기</button>
       </form>
 
-      <section class="panel" aria-labelledby="list-heading">
+      <section class="panel" data-gated hidden aria-labelledby="list-heading">
         <div class="list-head">
           <h2 id="list-heading">이 달의 기록</h2>
           <p id="entry-count">0건</p>
@@ -129,6 +142,6 @@
     <noscript>
       <p class="noscript">이 가계부는 자바스크립트가 있어야 동작합니다.</p>
     </noscript>
-    <script src="app.js"></script>
+    <script src="app.js?v=7"></script>
   </body>
 </html>

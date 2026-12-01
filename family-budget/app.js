@@ -1,5 +1,6 @@
 const STORAGE_KEY = "gagye.entries.v1";
 const SHARED_UPLOAD_KEY = "gagye.shared-upload.v1";
+const SHARE_WARNING = "이 주소가 있으면 가계부를 보고 고칠 수 있습니다. 아내에게만 보내세요.";
 const MIN_YEAR = 2000;
 const MAX_YEAR = 2100;
 const CYCLES = ["none", "daily", "weekly", "biweekly", "monthly", "yearly"];
@@ -53,12 +54,19 @@ const emptyEl = document.querySelector("#empty");
 const countEl = document.querySelector("#entry-count");
 const errorEl = document.querySelector("#form-error");
 const statusEl = document.querySelector("#sync-status");
+const gate = document.querySelector("#gate");
+const gateNote = document.querySelector("#gate-note");
+const gateError = document.querySelector("#gate-error");
+const shareBox = document.querySelector("#share-box");
+const shareLink = document.querySelector("#share-link");
+const copyButton = document.querySelector("#copy-link");
+const logoutButton = document.querySelector("#logout-button");
 const submitButton = form.querySelector("button[type=submit]");
 const dateInput = document.querySelector("#entry-date");
 const amountInput = document.querySelector("#entry-amount");
 const cycleInput = document.querySelector("#entry-cycle");
 
-let entries = loadEntries();
+let entries = [];
 
 function loadEntries() {
   let list = [];
@@ -503,7 +511,19 @@ let shared = false;
 let syncing = false;
 
 function setStatus(message) {
-  statusEl.textContent = message;
+  if (statusEl) statusEl.textContent = message;
+}
+
+function shareAddress(token) {
+  return `${location.origin}${location.pathname}#s=${encodeURIComponent(token)}`;
+}
+
+function takeShareToken() {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const token = params.get("s") || "";
+  if (!token) return "";
+  history.replaceState(null, "", `${location.pathname}${location.search}`);
+  return token;
 }
 
 async function readJson(response) {
@@ -514,9 +534,60 @@ async function readJson(response) {
   }
 }
 
+function authHeaders(extra) {
+  return {
+    "x-gagye-request": "1",
+    ...extra,
+  };
+}
+
+function showGateError(message) {
+  if (!gateError) return;
+  gateError.textContent = message;
+  gateError.hidden = message.length === 0;
+}
+
+function messageFrom(body, fallback) {
+  return body && typeof body.error === "string" && body.error ? body.error : fallback;
+}
+
+function hideBook() {
+  for (const part of document.querySelectorAll("[data-gated]")) part.hidden = true;
+}
+
+function showGate(message) {
+  shared = false;
+  if (gate) gate.hidden = false;
+  if (shareBox) shareBox.hidden = true;
+  if (gateNote) gateNote.textContent = message;
+  hideBook();
+}
+
+function showBook(token) {
+  if (token && shareLink) shareLink.value = shareAddress(token);
+  if (shareBox) shareBox.hidden = !token;
+  if (gateNote) gateNote.textContent = token ? SHARE_WARNING : "아내와 같은 가계부를 보고 있습니다.";
+  for (const part of document.querySelectorAll("[data-gated]")) part.hidden = false;
+}
+
+async function postJson(url, payload) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: authHeaders({ "content-type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return { response, body: await readJson(response) };
+}
+
 async function pullEntries() {
-  const response = await fetch("/api/entries", { cache: "no-store" });
-  if (!response.ok) throw new Error("pull");
+  const response = await fetch("/api/entries", { cache: "no-store", headers: authHeaders() });
+  if (!response.ok) {
+    const body = await readJson(response);
+    const error = new Error("pull");
+    error.status = response.status;
+    error.detail = body && typeof body.error === "string" ? body.error : "";
+    throw error;
+  }
   const body = await readJson(response);
   if (!body || !Array.isArray(body.entries)) throw new Error("pull");
   return body.entries.filter(isValidEntry);
@@ -525,15 +596,13 @@ async function pullEntries() {
 async function postEntries(payload) {
   const response = await fetch("/api/entries", {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-gagye-request": "1",
-    },
+    headers: authHeaders({ "content-type": "application/json" }),
     body: JSON.stringify(payload),
   });
   if (response.ok) return;
   const body = await readJson(response);
   const error = new Error("post");
+  error.status = response.status;
   error.detail = body && typeof body.error === "string" ? body.error : "";
   throw error;
 }
@@ -546,18 +615,79 @@ async function uploadMissing(remote) {
   }
 }
 
-async function connectShared() {
+async function connectShared(token) {
   setStatus("가계부를 맞추는 중입니다.");
   let remote = await pullEntries();
   if (localStorage.getItem(SHARED_UPLOAD_KEY) !== "1") {
+    const current = entries;
+    entries = loadEntries();
     await uploadMissing(remote);
+    entries = current;
     localStorage.setItem(SHARED_UPLOAD_KEY, "1");
     remote = await pullEntries();
   }
   entries = remote;
   saveEntries();
   shared = true;
-  setStatus("초대한 사람과 같은 가계부를 보고 있습니다.");
+  showBook(token);
+  setStatus("아내와 같은 가계부를 보고 있습니다.");
+  render();
+}
+
+async function openBook(token) {
+  showGateError("");
+  try {
+    await connectShared(token);
+  } catch (error) {
+    shared = false;
+    hideBook();
+    if (shareBox) shareBox.hidden = true;
+    showGateError(error.detail || "가계부를 열지 못했습니다.");
+    setStatus("지금은 열 수 없습니다.");
+  }
+}
+
+async function enterFromToken(token) {
+  const { response, body } = await postJson("/api/share", { token });
+  if (!response.ok || !body?.open) {
+    showGate("아내에게 받은 주소로 다시 열어 주세요.");
+    showGateError(messageFrom(body, "주소를 열지 못했습니다."));
+    return;
+  }
+  await openBook(token);
+}
+
+async function copyShareLink() {
+  const link = shareLink ? shareLink.value : "";
+  if (!link) return;
+  try {
+    await navigator.clipboard.writeText(link);
+    setStatus("주소를 복사했습니다. 아내에게만 보내세요.");
+  } catch {
+    shareLink.focus();
+    shareLink.select();
+    setStatus("주소를 길게 눌러 복사한 뒤 아내에게 보내 주세요.");
+  }
+}
+
+async function logOut() {
+  try {
+    await fetch("/api/share", { method: "DELETE", headers: authHeaders() });
+  } catch {
+    // Still close the book on this screen.
+  }
+  entries = [];
+  shared = false;
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(SHARED_UPLOAD_KEY);
+    localStorage.removeItem("gagye.share-address");
+    localStorage.removeItem("gagye.house-code.v1");
+  } catch {
+    // The book is still hidden if this browser cannot clear storage.
+  }
+  showGate("받은 주소로 다시 열어 주세요.");
+  setStatus("아내와 같이 쓰는 가계부입니다.");
   render();
 }
 
@@ -588,7 +718,7 @@ async function removeEntry(id) {
     try {
       const response = await fetch(`/api/entries?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
-        headers: { "x-gagye-request": "1" },
+        headers: authHeaders(),
       });
       if (!response.ok) {
         showError("함께 쓰는 가계부에서 지우지 못했습니다.");
@@ -619,6 +749,10 @@ amountInput.addEventListener("blur", () => {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   showError("");
+  if (!shared) {
+    showError("먼저 가계부를 열어 주세요.");
+    return;
+  }
 
   const data = new FormData(form);
   const type = data.get("type") === "income" ? "income" : "expense";
@@ -696,6 +830,12 @@ form.addEventListener("submit", async (event) => {
 prevButton.addEventListener("click", () => shiftMonth(-1));
 nextButton.addEventListener("click", () => shiftMonth(1));
 window.addEventListener("hashchange", () => {
+  const token = new URLSearchParams(location.hash.replace(/^#/, "")).get("s");
+  if (token) {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+    enterFromToken(token);
+    return;
+  }
   if (!parseHash()) {
     const now = currentMonth();
     goToMonth(now.year, now.monthIndex, true);
@@ -704,17 +844,37 @@ window.addEventListener("hashchange", () => {
   render();
 });
 
-const initial = parseHash() || currentMonth();
-goToMonth(initial.year, initial.monthIndex, true);
-connectShared().catch(() => {
-  if (localStorage.getItem(SHARED_UPLOAD_KEY) !== "1") {
-    entries = mergeSeeded(entries);
-    saveEntries();
-    render();
+async function start() {
+  try {
+    localStorage.removeItem("gagye.house-code.v1");
+    localStorage.removeItem("gagye.share-address");
+  } catch {
+    // Opening the page does not depend on storage.
   }
-  shared = false;
-  setStatus("지금은 이 브라우저에만 저장됩니다. 다른 사람에게는 보이지 않습니다.");
-});
+  const sharedToken = takeShareToken();
+  try {
+    const initial = parseHash() || currentMonth();
+    goToMonth(initial.year, initial.monthIndex, true);
+    copyButton?.addEventListener("click", () => {
+      copyShareLink();
+    });
+    logoutButton?.addEventListener("click", () => {
+      logOut();
+    });
+    if (sharedToken) {
+      await enterFromToken(sharedToken);
+      return;
+    }
+    const session = await fetch("/api/share", { cache: "no-store" });
+    const body = await readJson(session);
+    if (session.ok && body?.open) await openBook("");
+    else showGate("받은 주소로 열어 주세요. 그 주소가 있으면 가계부를 보고 고칠 수 있습니다.");
+  } catch {
+    setStatus("화면을 열었습니다.");
+  }
+}
+
+start();
 setInterval(() => {
   refreshShared();
 }, 20000);

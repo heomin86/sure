@@ -1,7 +1,11 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { DELETE, GET, POST } from "./api/entries.js";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DELETE, GET, POST } from "../api/entries.js";
+import { DELETE as closeShare, GET as getShare, POST as postShare } from "../api/share.js";
 
+const root = fileURLToPath(new URL("..", import.meta.url));
 const port = Number(process.env.PORT) || 4173;
 const files = {
   "/": "index.html",
@@ -16,13 +20,17 @@ const types = {
   "app.js": "text/javascript; charset=utf-8",
   "favicon.ico": "image/x-icon",
 };
-const handlers = { GET, POST, DELETE };
+const routes = {
+  "/api/entries": { GET, POST, DELETE },
+  "/api/share": { GET: getShare, POST: postShare, DELETE: closeShare },
+};
 
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host || "127.0.0.1"}`);
-    if (url.pathname === "/api/entries") {
-      await serveApi(req, res, url);
+    const route = routes[url.pathname];
+    if (route) {
+      await serveApi(req, res, url, route);
       return;
     }
     const file = files[url.pathname];
@@ -31,8 +39,12 @@ const server = createServer(async (req, res) => {
       res.end("Not found");
       return;
     }
-    const body = await readFile(file);
-    res.writeHead(200, { "content-type": types[file], "x-content-type-options": "nosniff" });
+    const body = await readFile(join(root, file));
+    res.writeHead(200, {
+      "content-type": types[file],
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
     res.end(body);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "request failed");
@@ -47,7 +59,7 @@ server.listen(port, "127.0.0.1", () => {
   console.log(`ledger listening on http://127.0.0.1:${port}`);
 });
 
-async function serveApi(req, res, url) {
+async function serveApi(req, res, url, handlers) {
   const handler = handlers[req.method ?? ""];
   if (!handler) {
     res.writeHead(405, { allow: "GET, POST, DELETE" });
@@ -69,8 +81,14 @@ async function serveApi(req, res, url) {
   const bytes = Buffer.from(await response.arrayBuffer());
   const out = { "x-content-type-options": "nosniff" };
   response.headers.forEach((value, key) => {
+    if (key === "set-cookie") return;
     out[key] = value;
   });
+  if (typeof response.headers.getSetCookie === "function") {
+    const cookies = response.headers.getSetCookie();
+    if (cookies.length === 1) out["set-cookie"] = cookies[0];
+    else if (cookies.length > 1) out["set-cookie"] = cookies;
+  }
   res.writeHead(response.status, out);
   res.end(bytes);
 }

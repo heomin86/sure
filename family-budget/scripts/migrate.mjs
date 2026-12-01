@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
+import { provisionBook } from "../lib/share.js";
 
 const url = process.env.DATABASE_URL?.trim() ?? "";
 const files = (await readdir("migrations").catch(() => []))
@@ -36,6 +37,9 @@ try {
       throw error;
     }
   }
+  const query = async (text, params = []) => (await client.query(text, params)).rows;
+  await provisionBook("production", query);
+  await provisionBook("preview", query);
 } finally {
   await client.end();
 }
