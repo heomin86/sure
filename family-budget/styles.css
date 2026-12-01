@@ -403,6 +403,32 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
+.stack {
+  display: grid;
+  gap: 8px;
+}
+
+.quiet {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.invite-code {
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+#join-form {
+  margin-top: 16px;
+}
+
 .noscript {
   max-width: 440px;
   margin: 16px auto;

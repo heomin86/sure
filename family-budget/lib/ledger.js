@@ -5,6 +5,31 @@ const CURRENCIES = ["KRW", "AUD"];
 const MAX_ENTRIES = 2000;
 const ID_PATTERN = /^[A-Za-z0-9-]{1,80}$/;
 
+export const STARTER_ENTRIES = [
+  {
+    id: "seed-aud-grocery-weekly-20261128",
+    type: "expense",
+    date: "2026-11-28",
+    amount: 200,
+    category: "식비",
+    memo: "장보기",
+    cycle: "weekly",
+    currency: "AUD",
+    createdAt: "2026-11-28T00:00:00.000Z",
+  },
+  {
+    id: "seed-aud-dining-biweekly-20261128",
+    type: "expense",
+    date: "2026-11-28",
+    amount: 100,
+    category: "식비",
+    memo: "외식",
+    cycle: "biweekly",
+    currency: "AUD",
+    createdAt: "2026-11-28T00:00:01.000Z",
+  },
+];
+
 export function ledgerStage(identity) {
   return identity?.stage === "preview" ? "preview" : "production";
 }
@@ -35,25 +60,25 @@ export function entryFromClient(input) {
   };
 }
 
-export async function listEntries(stage) {
+export async function listEntries(householdId) {
   const rows = await sql(
     `select id, type, entry_date, amount, category, memo, cycle, currency, created_at
      from entries
-     where stage = $1
+     where household_id = $1
      order by entry_date desc, created_at desc, id desc`,
-    [stage],
+    [householdId],
   );
   return rows.map(rowToEntry);
 }
 
-export async function addEntries(stage, items) {
-  const counted = await sql("select count(*) as count from entries where stage = $1", [stage]);
+export async function addEntries(householdId, stage, items) {
+  const counted = await sql("select count(*) as count from entries where household_id = $1", [householdId]);
   let count = Number(counted[0]?.count ?? 0);
   const saved = [];
   for (const item of items) {
     const existing = await sql(
-      "select id from entries where stage = $1 and id = $2",
-      [stage, item.id],
+      "select id from entries where household_id = $1 and id = $2",
+      [householdId, item.id],
     );
     if (existing.length === 0) {
       if (count >= MAX_ENTRIES) {
@@ -63,26 +88,29 @@ export async function addEntries(stage, items) {
       }
       await sql(
         `insert into entries
-          (stage, id, type, entry_date, amount, category, memo, cycle, currency, created_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [stage, item.id, item.type, item.date, item.amount, item.category, item.memo, item.cycle, item.currency, item.createdAt],
+          (stage, household_id, id, type, entry_date, amount, category, memo, cycle, currency, created_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [stage, householdId, item.id, item.type, item.date, item.amount, item.category, item.memo, item.cycle, item.currency, item.createdAt],
       );
       count += 1;
     }
     const rows = await sql(
       `select id, type, entry_date, amount, category, memo, cycle, currency, created_at
        from entries
-       where stage = $1 and id = $2`,
-      [stage, item.id],
+       where household_id = $1 and id = $2`,
+      [householdId, item.id],
     );
     saved.push(rowToEntry(rows[0]));
   }
   return saved;
 }
 
-export async function removeEntry(stage, id) {
+export async function removeEntry(householdId, id) {
   if (!ID_PATTERN.test(id)) return false;
-  const rows = await sql("delete from entries where stage = $1 and id = $2 returning id", [stage, id]);
+  const rows = await sql(
+    "delete from entries where household_id = $1 and id = $2 returning id",
+    [householdId, id],
+  );
   return rows.length > 0;
 }
 

@@ -1,23 +1,17 @@
-// Anyone who knows the household code may read and change the one shared book.
+// Members of one household can read and change that household's book.
 // A preview host keeps a separate copy so it does not write the live book.
 import { authorize } from "../lib/access.js";
+import { allowedWrite, fail, json, readBody } from "../lib/http.js";
 import { addEntries, entryFromClient, listEntries, removeEntry } from "../lib/ledger.js";
 
-const JSON_HEADERS = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "private, no-store",
-  "x-content-type-options": "nosniff",
-};
-
-const MAX_BODY = 80_000;
 const MAX_BATCH = 200;
 
 export async function GET(request) {
   const access = await authorize(request);
   if (!access.ok) return denied(access.status);
   try {
-    const entries = await listEntries(access.stage);
-    return Response.json({ entries }, { headers: JSON_HEADERS });
+    const entries = await listEntries(access.householdId);
+    return json({ entries });
   } catch (error) {
     return fail(error);
   }
@@ -32,7 +26,7 @@ export async function POST(request) {
   const items = itemsFrom(body.value);
   if (!items) return json({ error: "기록을 확인해 주세요." }, 400);
   try {
-    const entries = await addEntries(access.stage, items);
+    const entries = await addEntries(access.householdId, access.stage, items);
     return json({ entries }, 201);
   } catch (error) {
     if (error.code === "full") return json({ error: "가계부에 더 기록할 수 없습니다." }, 409);
@@ -46,17 +40,23 @@ export async function DELETE(request) {
   if (!allowedWrite(request)) return json({ error: "이 요청은 받을 수 없습니다." }, 403);
   const id = new URL(request.url).searchParams.get("id") ?? "";
   try {
-    await removeEntry(access.stage, id);
-    return new Response(null, { status: 204, headers: JSON_HEADERS });
+    await removeEntry(access.householdId, id);
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
   } catch (error) {
     return fail(error);
   }
 }
 
 function denied(status) {
-  if (status === 503) return json({ error: "집 암호가 아직 없습니다." }, 503);
-  if (status === 429) return json({ error: "시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요." }, 429);
-  return json({ error: "집 암호가 맞지 않습니다." }, 401);
+  if (status === 403) return json({ error: "이 가계부의 구성원이 아닙니다." }, 403);
+  if (status === 500) return json({ error: "저장하지 못했습니다." }, 500);
+  return json({ error: "로그인이 필요합니다." }, 401);
 }
 
 function itemsFrom(value) {
@@ -71,43 +71,4 @@ function itemsFrom(value) {
     items.push(entry);
   }
   return items;
-}
-
-async function readBody(request) {
-  const claimed = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(claimed) && claimed > MAX_BODY) {
-    return { error: "기록이 너무 큽니다.", status: 413 };
-  }
-  let text;
-  try {
-    text = await request.text();
-  } catch {
-    return { error: "기록을 확인해 주세요.", status: 400 };
-  }
-  if (text.length > MAX_BODY) return { error: "기록이 너무 큽니다.", status: 413 };
-  try {
-    return { value: JSON.parse(text) };
-  } catch {
-    return { error: "기록을 확인해 주세요.", status: 400 };
-  }
-}
-
-function allowedWrite(request) {
-  if (request.headers.get("x-gagye-request") !== "1") return false;
-  const origin = request.headers.get("origin");
-  if (!origin) return false;
-  try {
-    return new URL(origin).origin === new URL(request.url).origin;
-  } catch {
-    return false;
-  }
-}
-
-function json(body, status) {
-  return Response.json(body, { status, headers: JSON_HEADERS });
-}
-
-function fail(error) {
-  console.error(error instanceof Error ? error.message : "ledger request failed");
-  return json({ error: "저장하지 못했습니다." }, 500);
 }

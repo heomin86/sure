@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DELETE, GET, POST } from "../api/entries.js";
+import { DELETE as deleteSession, GET as getSession, POST as postSession } from "../api/session.js";
+import { POST as postInvite } from "../api/invites.js";
+import { POST as postJoin } from "../api/join.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const port = Number(process.env.PORT) || 4173;
@@ -19,13 +22,19 @@ const types = {
   "app.js": "text/javascript; charset=utf-8",
   "favicon.ico": "image/x-icon",
 };
-const handlers = { GET, POST, DELETE };
+const routes = {
+  "/api/entries": { GET, POST, DELETE },
+  "/api/session": { GET: getSession, POST: postSession, DELETE: deleteSession },
+  "/api/invites": { POST: postInvite },
+  "/api/join": { POST: postJoin },
+};
 
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host || "127.0.0.1"}`);
-    if (url.pathname === "/api/entries") {
-      await serveApi(req, res, url);
+    const route = routes[url.pathname];
+    if (route) {
+      await serveApi(req, res, url, route);
       return;
     }
     const file = files[url.pathname];
@@ -50,7 +59,7 @@ server.listen(port, "127.0.0.1", () => {
   console.log(`ledger listening on http://127.0.0.1:${port}`);
 });
 
-async function serveApi(req, res, url) {
+async function serveApi(req, res, url, handlers) {
   const handler = handlers[req.method ?? ""];
   if (!handler) {
     res.writeHead(405, { allow: "GET, POST, DELETE" });
@@ -72,8 +81,14 @@ async function serveApi(req, res, url) {
   const bytes = Buffer.from(await response.arrayBuffer());
   const out = { "x-content-type-options": "nosniff" };
   response.headers.forEach((value, key) => {
+    if (key === "set-cookie") return;
     out[key] = value;
   });
+  if (typeof response.headers.getSetCookie === "function") {
+    const cookies = response.headers.getSetCookie();
+    if (cookies.length === 1) out["set-cookie"] = cookies[0];
+    else if (cookies.length > 1) out["set-cookie"] = cookies;
+  }
   res.writeHead(response.status, out);
   res.end(bytes);
 }
