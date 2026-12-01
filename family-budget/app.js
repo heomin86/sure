@@ -53,19 +53,13 @@ const emptyEl = document.querySelector("#empty");
 const countEl = document.querySelector("#entry-count");
 const errorEl = document.querySelector("#form-error");
 const statusEl = document.querySelector("#sync-status");
-const accountPanel = document.querySelector("#account-panel");
-const accountForm = document.querySelector("#account-form");
-const accountEmail = document.querySelector("#account-email");
-const accountPassword = document.querySelector("#account-password");
-const accountError = document.querySelector("#account-error");
-const joinForm = document.querySelector("#join-form");
-const joinEmail = document.querySelector("#join-email");
-const joinPassword = document.querySelector("#join-password");
-const joinCode = document.querySelector("#join-code");
-const joinError = document.querySelector("#join-error");
-const sessionTools = document.querySelector("#session-tools");
-const inviteButton = document.querySelector("#invite-button");
-const inviteResult = document.querySelector("#invite-result");
+const gate = document.querySelector("#gate");
+const gateNote = document.querySelector("#gate-note");
+const gateError = document.querySelector("#gate-error");
+const createButton = document.querySelector("#create-book");
+const shareBox = document.querySelector("#share-box");
+const shareLink = document.querySelector("#share-link");
+const copyButton = document.querySelector("#copy-link");
 const logoutButton = document.querySelector("#logout-button");
 const submitButton = form.querySelector("button[type=submit]");
 const dateInput = document.querySelector("#entry-date");
@@ -515,10 +509,21 @@ function shiftMonth(delta) {
 
 let shared = false;
 let syncing = false;
-let role = null;
 
 function setStatus(message) {
   if (statusEl) statusEl.textContent = message;
+}
+
+function shareAddress(token) {
+  return `${location.origin}${location.pathname}#s=${token}`;
+}
+
+function takeShareToken() {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const token = params.get("s") || "";
+  if (!token) return "";
+  history.replaceState(null, "", `${location.pathname}${location.search}`);
+  return token;
 }
 
 async function readJson(response) {
@@ -536,16 +541,10 @@ function authHeaders(extra) {
   };
 }
 
-function showAccountError(message) {
-  if (!accountError) return;
-  accountError.textContent = message;
-  accountError.hidden = message.length === 0;
-}
-
-function showJoinError(message) {
-  if (!joinError) return;
-  joinError.textContent = message;
-  joinError.hidden = message.length === 0;
+function showGateError(message) {
+  if (!gateError) return;
+  gateError.textContent = message;
+  gateError.hidden = message.length === 0;
 }
 
 function messageFrom(body, fallback) {
@@ -556,41 +555,20 @@ function hideBook() {
   for (const part of document.querySelectorAll("[data-gated]")) part.hidden = true;
 }
 
-function showSignedOut() {
-  role = null;
+function showGate(message) {
   shared = false;
-  if (accountPanel) accountPanel.hidden = false;
-  if (accountForm) accountForm.hidden = false;
-  if (joinForm) joinForm.hidden = false;
-  const emailLabel = joinEmail?.closest("label");
-  const passwordLabel = joinPassword?.closest("label");
-  if (emailLabel) emailLabel.hidden = false;
-  if (passwordLabel) passwordLabel.hidden = false;
-  if (sessionTools) sessionTools.hidden = true;
-  if (inviteResult) inviteResult.hidden = true;
+  if (gate) gate.hidden = false;
+  if (createButton) createButton.hidden = false;
+  if (shareBox) shareBox.hidden = true;
+  if (gateNote) gateNote.textContent = message;
   hideBook();
 }
 
-function showPendingJoin() {
-  shared = false;
-  if (accountPanel) accountPanel.hidden = false;
-  if (accountForm) accountForm.hidden = true;
-  if (joinForm) joinForm.hidden = false;
-  const emailLabel = joinEmail?.closest("label");
-  const passwordLabel = joinPassword?.closest("label");
-  if (emailLabel) emailLabel.hidden = true;
-  if (passwordLabel) passwordLabel.hidden = true;
-  if (sessionTools) sessionTools.hidden = false;
-  if (inviteButton) inviteButton.hidden = true;
-  hideBook();
-}
-
-function showBook() {
-  if (accountForm) accountForm.hidden = true;
-  if (joinForm) joinForm.hidden = true;
-  if (accountPanel) accountPanel.hidden = false;
-  if (sessionTools) sessionTools.hidden = false;
-  if (inviteButton) inviteButton.hidden = role !== "owner";
+function showBook(token) {
+  if (createButton) createButton.hidden = true;
+  if (gateNote) gateNote.textContent = "이 주소를 아내에게 보내면 같은 가계부가 열립니다.";
+  if (shareLink && token) shareLink.value = shareAddress(token);
+  if (shareBox) shareBox.hidden = false;
   for (const part of document.querySelectorAll("[data-gated]")) part.hidden = false;
 }
 
@@ -639,7 +617,7 @@ async function uploadMissing(remote) {
   }
 }
 
-async function connectShared() {
+async function connectShared(token) {
   setStatus("가계부를 맞추는 중입니다.");
   let remote = await pullEntries();
   if (localStorage.getItem(SHARED_UPLOAD_KEY) !== "1") {
@@ -653,119 +631,76 @@ async function connectShared() {
   entries = remote;
   saveEntries();
   shared = true;
-  showBook();
-  setStatus("이 가계부의 구성원과 같은 기록을 보고 있습니다.");
+  showBook(token);
+  setStatus("아내와 같은 가계부를 보고 있습니다.");
   render();
 }
 
-async function afterSession(body) {
-  if (!body || !body.role) {
-    showPendingJoin();
-    setStatus("초대 코드가 있으면 그 가계부에 참여할 수 있습니다.");
-    return;
-  }
-  role = body.role === "owner" ? "owner" : "member";
+async function openBook(token) {
+  showGateError("");
   try {
-    await connectShared();
+    await connectShared(token);
   } catch (error) {
     shared = false;
     hideBook();
-    if (error.status === 401) {
-      showSignedOut();
-      setStatus("다시 로그인해 주세요.");
-      return;
-    }
-    if (error.status === 403) {
-      showPendingJoin();
-      return;
-    }
-    showAccountError(error.detail || "가계부에 연결하지 못했습니다.");
-    setStatus("지금은 연결할 수 없습니다.");
+    if (shareBox) shareBox.hidden = true;
+    if (createButton) createButton.hidden = false;
+    showGateError(error.detail || "가계부를 열지 못했습니다.");
+    setStatus("지금은 열 수 없습니다.");
   }
 }
 
-async function signIn(mode) {
-  showAccountError("");
-  const email = accountEmail.value.trim();
-  const password = accountPassword.value;
-  if (password.length < 10) {
-    showAccountError("비밀번호는 10자 이상으로 정해 주세요.");
+async function createHousehold() {
+  showGateError("");
+  if (createButton) createButton.disabled = true;
+  try {
+    const { response, body } = await postJson("/api/share", {});
+    if (!response.ok || !body || typeof body.token !== "string") {
+      showGate(messageFrom(body, "가계부를 만들지 못했습니다."));
+      if (createButton) createButton.hidden = true;
+      showGateError(messageFrom(body, "가계부를 만들지 못했습니다."));
+      return;
+    }
+    await openBook(body.token);
+    setStatus("이 주소를 아내에게 보내 주세요.");
+  } catch {
+    showGateError("가계부를 만들지 못했습니다.");
+  } finally {
+    if (createButton) createButton.disabled = false;
+  }
+}
+
+async function enterFromToken(token) {
+  const { response, body } = await postJson("/api/share", { token });
+  if (!response.ok || !body || typeof body.token !== "string") {
+    showGate("아내에게 받은 주소로 다시 열어 주세요.");
+    showGateError(messageFrom(body, "주소를 열지 못했습니다."));
     return;
   }
-  accountPassword.value = "";
-  try {
-    const { response, body } = await postJson("/api/session", { email, password, mode });
-    if (!response.ok) {
-      showAccountError(messageFrom(body, "로그인하지 못했습니다."));
-      return;
-    }
-    await afterSession(body);
-  } catch {
-    showAccountError("로그인하지 못했습니다.");
-  }
+  await openBook(body.token);
 }
 
-async function submitJoin() {
-  showJoinError("");
-  const code = joinCode.value.trim();
-  if (code.length < 20) {
-    showJoinError("초대 코드를 입력해 주세요.");
-    return;
-  }
-  const payload = { code };
-  const emailLabel = joinEmail?.closest("label");
-  if (!emailLabel || !emailLabel.hidden) {
-    payload.email = joinEmail.value.trim();
-    payload.password = joinPassword.value;
-    if (payload.password.length < 10) {
-      showJoinError("비밀번호는 10자 이상으로 정해 주세요.");
-      return;
-    }
-  }
-  joinPassword.value = "";
+async function copyShareLink() {
+  const link = shareLink ? shareLink.value : "";
+  if (!link) return;
   try {
-    const { response, body } = await postJson("/api/join", payload);
-    if (!response.ok) {
-      showJoinError(messageFrom(body, "참여하지 못했습니다."));
-      const me = await fetch("/api/session", { cache: "no-store" });
-      if (me.ok) {
-        const session = await readJson(me);
-        if (session && !session.role) showPendingJoin();
-      }
-      return;
-    }
-    joinCode.value = "";
-    await afterSession(body);
+    await navigator.clipboard.writeText(link);
+    setStatus("주소를 복사했습니다. 아내에게 보내 주세요.");
   } catch {
-    showJoinError("참여하지 못했습니다.");
-  }
-}
-
-async function makeInvite() {
-  if (!inviteResult) return;
-  inviteResult.hidden = false;
-  inviteResult.textContent = "초대 코드를 만드는 중입니다.";
-  try {
-    const { response, body } = await postJson("/api/invites", {});
-    if (!response.ok || !body || typeof body.code !== "string") {
-      inviteResult.textContent = messageFrom(body, "초대 코드를 만들지 못했습니다.");
-      return;
-    }
-    inviteResult.textContent = `한 번만 쓸 수 있습니다. ${body.code}`;
-  } catch {
-    inviteResult.textContent = "초대 코드를 만들지 못했습니다.";
+    shareLink.focus();
+    shareLink.select();
+    setStatus("주소를 길게 눌러 복사한 뒤 아내에게 보내 주세요.");
   }
 }
 
 async function logOut() {
   try {
-    await fetch("/api/session", { method: "DELETE", headers: authHeaders() });
+    await fetch("/api/share", { method: "DELETE", headers: authHeaders() });
   } catch {
     // Still close the book on this screen.
   }
   entries = [];
   shared = false;
-  role = null;
   try {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(SHARED_UPLOAD_KEY);
@@ -773,8 +708,8 @@ async function logOut() {
   } catch {
     // The book is still hidden if this browser cannot clear storage.
   }
-  showSignedOut();
-  setStatus("각자 계정으로 자신의 가계부를 엽니다.");
+  showGate("버튼을 누르면 가계부가 생깁니다. 나온 주소를 아내에게 보내 주세요.");
+  setStatus("아내와 같이 쓰는 가계부입니다.");
   render();
 }
 
@@ -837,7 +772,7 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   showError("");
   if (!shared) {
-    showError("먼저 계정으로 들어가 주세요.");
+    showError("먼저 가계부를 열어 주세요.");
     return;
   }
 
@@ -917,6 +852,12 @@ form.addEventListener("submit", async (event) => {
 prevButton.addEventListener("click", () => shiftMonth(-1));
 nextButton.addEventListener("click", () => shiftMonth(1));
 window.addEventListener("hashchange", () => {
+  const token = new URLSearchParams(location.hash.replace(/^#/, "")).get("s");
+  if (token) {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+    enterFromToken(token);
+    return;
+  }
   if (!parseHash()) {
     const now = currentMonth();
     goToMonth(now.year, now.monthIndex, true);
@@ -931,31 +872,27 @@ async function start() {
   } catch {
     // Opening the page does not depend on storage.
   }
+  const sharedToken = takeShareToken();
   try {
     const initial = parseHash() || currentMonth();
     goToMonth(initial.year, initial.monthIndex, true);
-    accountForm?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const mode = event.submitter?.value === "register" ? "register" : "login";
-      signIn(mode);
+    createButton?.addEventListener("click", () => {
+      createHousehold();
     });
-    joinForm?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      submitJoin();
-    });
-    inviteButton?.addEventListener("click", () => {
-      makeInvite();
+    copyButton?.addEventListener("click", () => {
+      copyShareLink();
     });
     logoutButton?.addEventListener("click", () => {
       logOut();
     });
-    const session = await fetch("/api/session", { cache: "no-store" });
-    const body = await readJson(session);
-    if (session.ok && body?.email) await afterSession(body);
-    else {
-      showSignedOut();
-      setStatus("각자 계정으로 자신의 가계부를 엽니다. 초대를 받으면 그 가계부에 참여합니다.");
+    if (sharedToken) {
+      await enterFromToken(sharedToken);
+      return;
     }
+    const session = await fetch("/api/share", { cache: "no-store" });
+    const body = await readJson(session);
+    if (session.ok && body?.open && typeof body.token === "string") await openBook(body.token);
+    else showGate("버튼을 누르면 가계부가 생깁니다. 나온 주소를 아내에게 보내 주세요.");
   } catch {
     setStatus("화면을 열었습니다.");
   }

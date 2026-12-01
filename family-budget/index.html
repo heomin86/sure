@@ -12,47 +12,20 @@
     <main class="app">
       <header class="masthead">
         <h1>가계부</h1>
-        <p class="lede" id="sync-status" aria-live="polite">각자 계정으로 자신의 가계부를 엽니다.</p>
+        <p class="lede" id="sync-status" aria-live="polite">아내와 같이 쓰는 가계부입니다.</p>
       </header>
 
-      <section id="account-panel" class="panel">
-        <form id="account-form" autocomplete="on">
+      <section id="gate" class="panel">
+        <p class="field-note" id="gate-note">버튼을 누르면 가계부가 생깁니다. 나온 주소를 아내에게 보내 주세요.</p>
+        <p id="gate-error" class="form-error" role="alert" hidden></p>
+        <button type="button" id="create-book" class="submit">가계부 만들기</button>
+        <div id="share-box" hidden>
           <label class="field">
-            <span>이메일</span>
-            <input type="email" id="account-email" name="email" maxlength="200" autocomplete="username">
+            <span>아내에게 보낼 주소</span>
+            <input type="text" id="share-link" readonly>
           </label>
-          <label class="field">
-            <span>비밀번호</span>
-            <input type="password" id="account-password" name="password" maxlength="200" autocomplete="current-password">
-          </label>
-          <p class="field-note">비밀번호는 10자 이상입니다. 이 브라우저에 저장하지 않습니다.</p>
-          <p id="account-error" class="form-error" role="alert" hidden></p>
-          <div class="stack">
-            <button type="submit" class="submit" name="mode" value="login">들어가기</button>
-            <button type="submit" class="submit" name="mode" value="register">가계부 만들기</button>
-          </div>
-        </form>
-        <form id="join-form" autocomplete="on">
-          <label class="field">
-            <span>이메일</span>
-            <input type="email" id="join-email" name="email" maxlength="200" autocomplete="username">
-          </label>
-          <label class="field">
-            <span>비밀번호</span>
-            <input type="password" id="join-password" name="password" maxlength="200" autocomplete="new-password">
-          </label>
-          <label class="field">
-            <span>초대 코드</span>
-            <input type="text" id="join-code" name="code" maxlength="80" autocomplete="off">
-          </label>
-          <p class="field-note">코드를 받은 사람만 그 가계부에 참여합니다. 코드는 한 번만 쓸 수 있습니다.</p>
-          <p id="join-error" class="form-error" role="alert" hidden></p>
-          <button type="submit" class="submit">참여하기</button>
-        </form>
-        <div id="session-tools" hidden>
-          <button type="button" id="invite-button" class="submit">초대 코드 만들기</button>
-          <p id="invite-result" class="invite-code" hidden></p>
-          <button type="button" id="logout-button" class="quiet">로그아웃</button>
+          <button type="button" id="copy-link" class="submit">주소 복사</button>
+          <button type="button" id="logout-button" class="quiet">나가기</button>
         </div>
       </section>
 
@@ -170,6 +143,6 @@
     <noscript>
       <p class="noscript">이 가계부는 자바스크립트가 있어야 동작합니다.</p>
     </noscript>
-    <script src="app.js"></script>
+    <script src="app.js?v=3"></script>
   </body>
 </html>

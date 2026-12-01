@@ -3,9 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DELETE, GET, POST } from "../api/entries.js";
-import { DELETE as deleteSession, GET as getSession, POST as postSession } from "../api/session.js";
-import { POST as postInvite } from "../api/invites.js";
-import { POST as postJoin } from "../api/join.js";
+import { DELETE as closeShare, GET as getShare, POST as postShare } from "../api/share.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const port = Number(process.env.PORT) || 4173;
@@ -24,9 +22,7 @@ const types = {
 };
 const routes = {
   "/api/entries": { GET, POST, DELETE },
-  "/api/session": { GET: getSession, POST: postSession, DELETE: deleteSession },
-  "/api/invites": { POST: postInvite },
-  "/api/join": { POST: postJoin },
+  "/api/share": { GET: getShare, POST: postShare, DELETE: closeShare },
 };
 
 const server = createServer(async (req, res) => {
@@ -44,7 +40,11 @@ const server = createServer(async (req, res) => {
       return;
     }
     const body = await readFile(join(root, file));
-    res.writeHead(200, { "content-type": types[file], "x-content-type-options": "nosniff" });
+    res.writeHead(200, {
+      "content-type": types[file],
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
     res.end(body);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "request failed");

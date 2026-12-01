@@ -56,7 +56,7 @@ export async function DELETE(request) {
 function denied(status) {
   if (status === 403) return json({ error: "이 가계부의 구성원이 아닙니다." }, 403);
   if (status === 500) return json({ error: "저장하지 못했습니다." }, 500);
-  return json({ error: "로그인이 필요합니다." }, 401);
+  return json({ error: "받은 주소로 열어 주세요." }, 401);
 }
 
 function itemsFrom(value) {
