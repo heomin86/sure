@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/migrate.mjs",
-    "start": "node server.mjs",
+    "build": "node scripts/build-static.mjs && node scripts/migrate.mjs",
+    "start": "node scripts/preview-server.mjs",
     "test": "node --test"
   },
   "dependencies": {

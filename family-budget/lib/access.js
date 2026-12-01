@@ -7,8 +7,12 @@ const MAX_FAILURES = 20;
 const MAX_CODE = 200;
 
 export async function bookStage(request) {
-  const identity = await getIdentity(request);
-  if (identity.verified && identity.stage === "preview") return "preview";
+  try {
+    const identity = await getIdentity(request);
+    if (identity.verified && identity.stage === "preview") return "preview";
+  } catch {
+    // A visitor with no signed-in identity still gets a page.
+  }
   if (process.env.VERCEL_ENV === "preview") return "preview";
   return "production";
 }
@@ -18,10 +22,10 @@ export function expectedHouseCode() {
 }
 
 export async function authorize(request) {
+  if (expectedHouseCode() === "") return { ok: false, status: 503 };
   const stage = await bookStage(request);
   if (await tooManyAttempts(stage)) return { ok: false, status: 429 };
   const expected = expectedHouseCode();
-  if (expected === "") return { ok: false, status: 503 };
   if (!codesMatch(presentedCode(request), expected)) {
     await noteFailure(stage);
     return { ok: false, status: 401 };

@@ -1,7 +1,10 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { DELETE, GET, POST } from "./api/entries.js";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DELETE, GET, POST } from "../api/entries.js";
 
+const root = fileURLToPath(new URL("..", import.meta.url));
 const port = Number(process.env.PORT) || 4173;
 const files = {
   "/": "index.html",
@@ -31,7 +34,7 @@ const server = createServer(async (req, res) => {
       res.end("Not found");
       return;
     }
-    const body = await readFile(file);
+    const body = await readFile(join(root, file));
     res.writeHead(200, { "content-type": types[file], "x-content-type-options": "nosniff" });
     res.end(body);
   } catch (error) {

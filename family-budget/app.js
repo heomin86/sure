@@ -766,21 +766,27 @@ window.addEventListener("hashchange", () => {
   render();
 });
 
-const initial = parseHash() || currentMonth();
-goToMonth(initial.year, initial.monthIndex, true);
-codeForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const code = codeInput.value.trim();
-  if (code.length < 1) {
-    showCodeError("집 암호를 입력해 주세요.");
-    return;
+try {
+  const initial = parseHash() || currentMonth();
+  goToMonth(initial.year, initial.monthIndex, true);
+  if (codeForm) {
+    codeForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const code = codeInput.value.trim();
+      if (code.length < 1) {
+        showCodeError("집 암호를 입력해 주세요.");
+        return;
+      }
+      localStorage.setItem(CODE_KEY, code);
+      codeInput.value = "";
+      enterHouse();
+    });
   }
-  localStorage.setItem(CODE_KEY, code);
-  codeInput.value = "";
-  enterHouse();
-});
-if (houseCode()) enterHouse();
-else setStatus("집 암호를 입력하면 같은 가계부가 열립니다.");
+  if (houseCode()) enterHouse();
+  else setStatus("집 암호를 입력하면 같은 가계부가 열립니다.");
+} catch {
+  setStatus("화면을 열었습니다.");
+}
 setInterval(() => {
   refreshShared();
 }, 20000);

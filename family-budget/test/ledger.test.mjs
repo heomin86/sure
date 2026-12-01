@@ -8,6 +8,11 @@ const houseCode = "correct-horse-battery";
 process.env.HOUSEHOLD_CODE = houseCode;
 
 test("one household book is shared inside a stage and kept out of the other", async () => {
+  delete process.env.HOUSEHOLD_CODE;
+  const closed = await GET(new Request(`${origin}/api/entries`));
+  assert.equal(closed.status, 503);
+  process.env.HOUSEHOLD_CODE = houseCode;
+
   const before = await listEntries("production");
   assert.equal(before.some((entry) => entry.memo === "장보기"), true);
   assert.equal(before.some((entry) => entry.memo === "외식"), true);
