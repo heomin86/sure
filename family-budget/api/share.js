@@ -1,9 +1,11 @@
-import { bookStage, viewerFrom } from "../lib/access.js";
+import { bookStage, isAppOwner, viewerFrom } from "../lib/access.js";
 import {
   attemptBucket,
   createShareSession,
   deleteShareSession,
+  deliveryToken,
   enterWithToken,
+  provisionBook,
   readCookie,
   sessionCookie,
   SESSION_COOKIE,
@@ -13,8 +15,14 @@ import { allowedWrite, fail, json, readBody } from "../lib/http.js";
 export async function GET(request) {
   try {
     const viewer = await viewerFrom(request);
-    if (!viewer) return json({ open: false });
-    return json({ open: true });
+    // A session check never includes the share address. Only the app owner,
+    // before a session exists, can read the address this deployment created.
+    if (viewer) return json({ open: true });
+    if (!(await isAppOwner(request))) return json({ open: false });
+    const stage = await bookStage(request);
+    await provisionBook(stage);
+    const token = await deliveryToken(stage);
+    return json(token ? { open: false, token } : { open: false });
   } catch (error) {
     return fail(error);
   }

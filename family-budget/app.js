@@ -1,6 +1,6 @@
 const STORAGE_KEY = "gagye.entries.v1";
 const SHARED_UPLOAD_KEY = "gagye.shared-upload.v1";
-const ADDRESS_KEY = "gagye.share-address";
+const SHARE_WARNING = "이 주소가 있으면 가계부를 보고 고칠 수 있습니다. 아내에게만 보내세요.";
 const MIN_YEAR = 2000;
 const MAX_YEAR = 2100;
 const CYCLES = ["none", "daily", "weekly", "biweekly", "monthly", "yearly"];
@@ -518,27 +518,6 @@ function shareAddress(token) {
   return `${location.origin}${location.pathname}#s=${token}`;
 }
 
-function rememberAddress(token) {
-  if (!token) return;
-  try {
-    localStorage.setItem(ADDRESS_KEY, shareAddress(token));
-  } catch {
-    // The book still opens if this browser cannot store the address.
-  }
-}
-
-function savedToken() {
-  try {
-    const value = localStorage.getItem(ADDRESS_KEY) ?? "";
-    const marker = "#s=";
-    const index = value.lastIndexOf(marker);
-    if (index === -1) return "";
-    return value.slice(index + marker.length);
-  } catch {
-    return "";
-  }
-}
-
 function takeShareToken() {
   const params = new URLSearchParams(location.hash.replace(/^#/, ""));
   const token = params.get("s") || "";
@@ -587,11 +566,7 @@ function showGate(message) {
 function showBook(token) {
   if (token && shareLink) shareLink.value = shareAddress(token);
   if (shareBox) shareBox.hidden = !token;
-  if (gateNote) {
-    gateNote.textContent = token
-      ? "이 주소를 아내에게 보내면 같은 가계부가 열립니다."
-      : "아내와 같은 가계부를 보고 있습니다.";
-  }
+  if (gateNote) gateNote.textContent = token ? SHARE_WARNING : "아내와 같은 가계부를 보고 있습니다.";
   for (const part of document.querySelectorAll("[data-gated]")) part.hidden = false;
 }
 
@@ -679,7 +654,6 @@ async function enterFromToken(token) {
     showGateError(messageFrom(body, "주소를 열지 못했습니다."));
     return;
   }
-  rememberAddress(token);
   await openBook(token);
 }
 
@@ -688,7 +662,7 @@ async function copyShareLink() {
   if (!link) return;
   try {
     await navigator.clipboard.writeText(link);
-    setStatus("주소를 복사했습니다. 아내에게 보내 주세요.");
+    setStatus("주소를 복사했습니다. 아내에게만 보내세요.");
   } catch {
     shareLink.focus();
     shareLink.select();
@@ -707,7 +681,7 @@ async function logOut() {
   try {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(SHARED_UPLOAD_KEY);
-    localStorage.removeItem(ADDRESS_KEY);
+    localStorage.removeItem("gagye.share-address");
     localStorage.removeItem("gagye.house-code.v1");
   } catch {
     // The book is still hidden if this browser cannot clear storage.
@@ -873,6 +847,7 @@ window.addEventListener("hashchange", () => {
 async function start() {
   try {
     localStorage.removeItem("gagye.house-code.v1");
+    localStorage.removeItem("gagye.share-address");
   } catch {
     // Opening the page does not depend on storage.
   }
@@ -892,8 +867,13 @@ async function start() {
     }
     const session = await fetch("/api/share", { cache: "no-store" });
     const body = await readJson(session);
-    if (session.ok && body?.open) await openBook(savedToken());
-    else showGate("받은 주소로 열어 주세요.");
+    const loopback = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+    if (!loopback && session.ok && typeof body?.token === "string" && body.token && !body.open) {
+      await enterFromToken(body.token);
+      return;
+    }
+    if (session.ok && body?.open) await openBook(typeof body?.token === "string" ? body.token : "");
+    else showGate("받은 주소로 열어 주세요. 그 주소가 있으면 가계부를 보고 고칠 수 있습니다.");
   } catch {
     setStatus("화면을 열었습니다.");
   }

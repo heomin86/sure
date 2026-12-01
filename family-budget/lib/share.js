@@ -31,11 +31,56 @@ export function sessionCookie(token, request) {
   return parts.join("; ");
 }
 
-export function attemptBucket(request) {
-  const forwarded = request.headers.get("x-forwarded-for") ?? "";
-  const first = forwarded.split(",")[0].trim().slice(0, 80);
-  const address = first || (request.headers.get("x-real-ip") ?? "").trim().slice(0, 80) || "local";
-  return `share:${createHash("sha256").update(address).digest("hex").slice(0, 32)}`;
+export function attemptBucket() {
+  // Forwarded IP headers are chosen by the caller, so they cannot name the bucket.
+  return "share:platform";
+}
+
+export async function provisionBook(stage, query = sql) {
+  const existing = await query("select stage from share_links where stage = $1", [stage]);
+  if (existing.length > 0) return;
+  const prior = await query(
+    "select id from households where stage = $1 order by created_at asc limit 1",
+    [stage],
+  );
+  const now = new Date().toISOString();
+  let householdId = prior[0]?.id ?? "";
+  if (!householdId) {
+    householdId = `h_${randomBytes(16).toString("hex")}`;
+    await query("insert into households (id, stage, created_at) values ($1, $2, $3)", [householdId, stage, now]);
+  }
+  const token = randomBytes(32).toString("base64url");
+  const hash = createHash("sha256").update(token).digest("hex");
+  const inserted = await query(
+    `insert into share_links (stage, household_id, token_hash, created_at)
+     values ($1, $2, $3, $4)
+     on conflict (stage) do nothing
+     returning stage`,
+    [stage, householdId, hash, now],
+  );
+  if (inserted.length === 0) return;
+  await query(
+    `insert into share_delivery (stage, token, created_at) values ($1, $2, $3)
+     on conflict (stage) do nothing`,
+    [stage, token, now],
+  );
+  await query(
+    `update entries as entry
+     set household_id = $1
+     where entry.stage = $2
+       and entry.household_id is null
+       and not exists (
+         select 1 from entries as other
+         where other.household_id = $1 and other.id = entry.id
+       )`,
+    [householdId, stage],
+  );
+}
+
+export async function deliveryToken(stage, query = sql) {
+  const rows = await query("select token from share_delivery where stage = $1", [stage]);
+  const token = rows[0]?.token;
+  return typeof token === "string" ? token : "";
 }
 
 export async function enterWithToken(stage, token, bucket) {

@@ -1,14 +1,23 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { DELETE, GET, POST } from "../api/entries.js";
 import { GET as getShare, POST as postShare } from "../api/share.js";
 import { sql } from "../lib/db.js";
 import { entryFromClient } from "../lib/ledger.js";
+import { deliveryToken, provisionBook } from "../lib/share.js";
 
 const origin = "http://127.0.0.1:4173";
 
 test("only the provisioned address opens the book", async () => {
+  process.env.VERCEL = "1";
+  const shipped = (await readdir("migrations")).filter((file) => file.endsWith(".sql"));
+  for (const file of shipped) {
+    const source = await readFile(`migrations/${file}`, "utf8");
+    assert.equal(/\b[0-9a-f]{64}\b/.test(source), false, file);
+  }
+
   const locked = await GET(call("GET", "/api/entries"));
   assert.equal(locked.status, 401);
   const closed = await getShare(call("GET", "/api/share"));
@@ -19,10 +28,11 @@ test("only the provisioned address opens the book", async () => {
   assert.equal("token" in await blocked.json(), false);
   assert.equal(blocked.headers.get("set-cookie"), null);
 
-  const token = randomBytes(32).toString("base64url");
-  const hash = createHash("sha256").update(token).digest("hex");
-  const updated = await sql("update share_links set token_hash = $1 where stage = 'production'", [hash]);
-  assert.ok(updated);
+  await provisionBook("production");
+  const token = await deliveryToken("production");
+  assert.equal(token.length, 43);
+  const stored = await sql("select token_hash from share_links where stage = 'production'");
+  assert.equal(createHash("sha256").update(token).digest("hex"), stored[0].token_hash);
 
   const entry = entryFromClient({
     id: "test-shared-rent",
@@ -46,6 +56,7 @@ test("only the provisioned address opens the book", async () => {
       host: "internal.local",
       "x-forwarded-host": "family-budget-book.apps.grok.bot",
       "x-forwarded-for": "203.0.113.50",
+      "x-real-ip": "203.0.113.51",
     },
     body: JSON.stringify({ token }),
   }));
@@ -89,21 +100,35 @@ test("only the provisioned address opens the book", async () => {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const wrong = await postShare(call("POST", "/api/share", {
       payload: { token: "not-the-family-address" },
-      ip: "203.0.113.40",
+      ip: `203.0.113.${attempt + 1}`,
+      headers: { "x-real-ip": `198.51.100.${attempt + 1}` },
     }));
     assert.equal(wrong.status, 401);
   }
-  const exhausted = await postShare(call("POST", "/api/share", {
+  const rotated = await postShare(call("POST", "/api/share", {
     payload: { token: "still-not-the-address" },
-    ip: "203.0.113.40",
+    ip: "198.51.100.77",
+    headers: { "x-real-ip": "198.51.100.78", "x-vercel-forwarded-for": "198.51.100.79" },
   }));
-  assert.equal(exhausted.status, 429);
+  assert.equal(rotated.status, 429);
   const stillWorks = await postShare(call("POST", "/api/share", {
     payload: { token },
-    ip: "203.0.113.40",
+    ip: "198.51.100.79",
+    headers: { "x-real-ip": "198.51.100.80" },
   }));
   assert.equal(stillWorks.status, 200);
   assert.deepEqual(await stillWorks.json(), { open: true });
+
+  delete process.env.VERCEL;
+  const ownerSession = await getShare(call("GET", "/api/share", { cookie: husbandCookie }));
+  assert.deepEqual(await ownerSession.json(), { open: true });
+  const owner = await getShare(call("GET", "/api/share"));
+  const ownerBody = await owner.json();
+  assert.equal(ownerBody.open, false);
+  assert.equal(
+    createHash("sha256").update(String(ownerBody.token)).digest("hex"),
+    stored[0].token_hash,
+  );
 });
 
 function call(method, path, { payload = undefined, cookie = "", ip = "203.0.113.10", headers = {} } = {}) {

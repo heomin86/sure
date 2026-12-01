@@ -19,6 +19,20 @@ export async function viewerFrom(request) {
   return shareViewer(readCookie(request, SESSION_COOKIE), stage);
 }
 
+export async function isAppOwner(request) {
+  let identity;
+  try {
+    identity = await getIdentity(request);
+  } catch {
+    return false;
+  }
+  if (!identity?.verified) return false;
+  if (identity.kind === "key") return typeof identity.ownerUserId === "number";
+  if (identity.kind !== "person") return false;
+  if (identity.appVisibility === "private") return true;
+  return identity.appVisibility === "team" && identity.teamRole === "admin";
+}
+
 export async function authorize(request) {
   try {
     const viewer = await viewerFrom(request);
