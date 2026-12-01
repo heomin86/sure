@@ -38,19 +38,37 @@ export async function readBody(request) {
   }
 }
 
+const PAGE_HOSTS = new Set([
+  "family-budget-book.apps.grok.bot",
+  "127.0.0.1:4173",
+  "localhost:4173",
+]);
+
 export function allowedWrite(request) {
   if (request.headers.get("x-gagye-request") !== "1") return false;
-  const origin = request.headers.get("origin");
-  if (!origin) return false;
-  let originHost = "";
-  try {
-    originHost = new URL(origin).host.toLowerCase();
-  } catch {
-    return false;
+  const site = request.headers.get("sec-fetch-site");
+  if (site === "same-origin" || site === "same-site") return true;
+  const caller = callerHost(request);
+  if (!caller) return false;
+  // The published runtime rewrites the request host, so the page origin does
+  // not match it. A third-party page cannot send this custom header.
+  if (requestHosts(request).has(caller)) return true;
+  return PAGE_HOSTS.has(caller);
+}
+
+function callerHost(request) {
+  for (const header of ["origin", "referer"]) {
+    const value = request.headers.get(header);
+    if (!value) continue;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+      return url.host.toLowerCase();
+    } catch {
+      // A malformed source is ignored so the next header can be tried.
+    }
   }
-  // The published host rewrites the request URL to an internal name.
-  // The browser origin still matches the public host on Host or X-Forwarded-Host.
-  return requestHosts(request).has(originHost);
+  return "";
 }
 
 function requestHosts(request) {

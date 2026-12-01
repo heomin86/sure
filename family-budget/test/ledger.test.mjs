@@ -61,6 +61,39 @@ test("only the provisioned address opens the book", async () => {
     body: JSON.stringify({ token }),
   }));
   assert.equal(throughProxy.status, 200);
+  const rewritten = await postShare(new Request("http://internal.local/api/share", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-gagye-request": "1",
+      origin: "https://family-budget-book.apps.grok.bot",
+      host: "internal.local",
+    },
+    body: JSON.stringify({ token }),
+  }));
+  assert.equal(rewritten.status, 200);
+  const fromPage = await postShare(new Request("http://internal.local/api/share", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-gagye-request": "1",
+      referer: "https://family-budget-book.apps.grok.bot/",
+      host: "internal.local",
+    },
+    body: JSON.stringify({ token }),
+  }));
+  assert.equal(fromPage.status, 200);
+  const sameSite = await postShare(new Request("http://internal.local/api/share", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-gagye-request": "1",
+      "sec-fetch-site": "same-origin",
+      host: "internal.local",
+    },
+    body: JSON.stringify({ token }),
+  }));
+  assert.equal(sameSite.status, 200);
   const foreign = await postShare(new Request("http://internal.local/api/share", {
     method: "POST",
     headers: {
