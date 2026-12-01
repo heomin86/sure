@@ -1,4 +1,5 @@
 const STORAGE_KEY = "gagye.entries.v1";
+const SHARED_UPLOAD_KEY = "gagye.shared-upload.v1";
 const MIN_YEAR = 2000;
 const MAX_YEAR = 2100;
 const CYCLES = ["none", "daily", "weekly", "biweekly", "monthly", "yearly"];
@@ -51,6 +52,8 @@ const dashIncomeCats = document.querySelector("#dash-income-cats");
 const emptyEl = document.querySelector("#empty");
 const countEl = document.querySelector("#entry-count");
 const errorEl = document.querySelector("#form-error");
+const statusEl = document.querySelector("#sync-status");
+const submitButton = form.querySelector("button[type=submit]");
 const dateInput = document.querySelector("#entry-date");
 const amountInput = document.querySelector("#entry-amount");
 const cycleInput = document.querySelector("#entry-cycle");
@@ -68,7 +71,7 @@ function loadEntries() {
   } catch {
     list = [];
   }
-  return mergeSeeded(list);
+  return list;
 }
 
 function mergeSeeded(list) {
@@ -496,18 +499,112 @@ function shiftMonth(delta) {
   goToMonth(nextYear, shifted.getMonth(), false);
 }
 
-function removeEntry(id) {
+let shared = false;
+let syncing = false;
+
+function setStatus(message) {
+  statusEl.textContent = message;
+}
+
+async function readJson(response) {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function pullEntries() {
+  const response = await fetch("/api/entries", { cache: "no-store" });
+  if (!response.ok) throw new Error("pull");
+  const body = await readJson(response);
+  if (!body || !Array.isArray(body.entries)) throw new Error("pull");
+  return body.entries.filter(isValidEntry);
+}
+
+async function postEntries(payload) {
+  const response = await fetch("/api/entries", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-gagye-request": "1",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (response.ok) return;
+  const body = await readJson(response);
+  const error = new Error("post");
+  error.detail = body && typeof body.error === "string" ? body.error : "";
+  throw error;
+}
+
+async function uploadMissing(remote) {
+  const ids = new Set(remote.map((entry) => entry.id));
+  const missing = entries.filter((entry) => !ids.has(entry.id));
+  for (let index = 0; index < missing.length; index += 200) {
+    await postEntries({ entries: missing.slice(index, index + 200) });
+  }
+}
+
+async function connectShared() {
+  setStatus("가계부를 맞추는 중입니다.");
+  let remote = await pullEntries();
+  if (localStorage.getItem(SHARED_UPLOAD_KEY) !== "1") {
+    await uploadMissing(remote);
+    localStorage.setItem(SHARED_UPLOAD_KEY, "1");
+    remote = await pullEntries();
+  }
+  entries = remote;
+  saveEntries();
+  shared = true;
+  setStatus("초대한 사람과 같은 가계부를 보고 있습니다.");
+  render();
+}
+
+async function refreshShared() {
+  if (!shared || syncing || document.hidden) return;
+  syncing = true;
+  try {
+    const remote = await pullEntries();
+    if (JSON.stringify(remote) === JSON.stringify(entries)) return;
+    entries = remote;
+    saveEntries();
+    render();
+  } catch {
+    setStatus("연결이 잠시 끊겼습니다. 이 화면의 기록은 그대로입니다.");
+  } finally {
+    syncing = false;
+  }
+}
+
+async function removeEntry(id) {
   const current = entries.find((entry) => entry.id === id);
   if (!current) return;
   const message = cycleOf(current) === "none"
     ? "이 기록을 삭제할까요?"
     : "이 반복 기록을 삭제할까요? 다른 달에서도 빠집니다.";
   if (!window.confirm(message)) return;
+  if (shared) {
+    try {
+      const response = await fetch(`/api/entries?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { "x-gagye-request": "1" },
+      });
+      if (!response.ok) {
+        showError("함께 쓰는 가계부에서 지우지 못했습니다.");
+        return;
+      }
+    } catch {
+      showError("함께 쓰는 가계부에서 지우지 못했습니다.");
+      return;
+    }
+  }
   const previous = entries;
   entries = entries.filter((entry) => entry.id !== id);
   if (!saveEntries()) {
     entries = previous;
-    showError("이 브라우저에 저장하지 못했습니다.");
+    showError(shared ? "이 브라우저에는 반영하지 못했습니다." : "이 브라우저에 저장하지 못했습니다.");
+    if (shared) render();
     return;
   }
   showError("");
@@ -519,7 +616,7 @@ amountInput.addEventListener("blur", () => {
   if (amount != null) amountInput.value = amount.toLocaleString("ko-KR");
 });
 
-form.addEventListener("submit", (event) => {
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
   showError("");
 
@@ -570,8 +667,19 @@ form.addEventListener("submit", (event) => {
     currency,
     createdAt: new Date().toISOString(),
   };
+  if (shared) {
+    submitButton.disabled = true;
+    try {
+      await postEntries({ entry });
+    } catch (error) {
+      showError(error.detail || "함께 쓰는 가계부에 저장하지 못했습니다.");
+      return;
+    } finally {
+      submitButton.disabled = false;
+    }
+  }
   entries = entries.concat(entry);
-  if (!saveEntries()) {
+  if (!saveEntries() && !shared) {
     entries = entries.filter((item) => item.id !== entry.id);
     showError("이 브라우저에 저장하지 못했습니다.");
     return;
@@ -598,3 +706,18 @@ window.addEventListener("hashchange", () => {
 
 const initial = parseHash() || currentMonth();
 goToMonth(initial.year, initial.monthIndex, true);
+connectShared().catch(() => {
+  if (localStorage.getItem(SHARED_UPLOAD_KEY) !== "1") {
+    entries = mergeSeeded(entries);
+    saveEntries();
+    render();
+  }
+  shared = false;
+  setStatus("지금은 이 브라우저에만 저장됩니다. 다른 사람에게는 보이지 않습니다.");
+});
+setInterval(() => {
+  refreshShared();
+}, 20000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshShared();
+});
