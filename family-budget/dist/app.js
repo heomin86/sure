@@ -514,10 +514,6 @@ function setStatus(message) {
   if (statusEl) statusEl.textContent = message;
 }
 
-function shareAddress(token) {
-  return `${location.origin}${location.pathname}#s=${token}`;
-}
-
 function takeShareToken() {
   const params = new URLSearchParams(location.hash.replace(/^#/, ""));
   const token = params.get("s") || "";
@@ -563,10 +559,10 @@ function showGate(message) {
   hideBook();
 }
 
-function showBook(token) {
-  if (token && shareLink) shareLink.value = shareAddress(token);
-  if (shareBox) shareBox.hidden = !token;
-  if (gateNote) gateNote.textContent = token ? SHARE_WARNING : "아내와 같은 가계부를 보고 있습니다.";
+function showBook() {
+  if (shareLink) shareLink.value = `${location.origin}/`;
+  if (shareBox) shareBox.hidden = false;
+  if (gateNote) gateNote.textContent = SHARE_WARNING;
   for (const part of document.querySelectorAll("[data-gated]")) part.hidden = false;
 }
 
@@ -867,13 +863,16 @@ async function start() {
     }
     const session = await fetch("/api/share", { cache: "no-store" });
     const body = await readJson(session);
-    const loopback = location.hostname === "127.0.0.1" || location.hostname === "localhost";
-    if (!loopback && session.ok && typeof body?.token === "string" && body.token && !body.open) {
-      await enterFromToken(body.token);
+    if (session.ok && body?.open) {
+      await openBook("");
       return;
     }
-    if (session.ok && body?.open) await openBook(typeof body?.token === "string" ? body.token : "");
-    else showGate("받은 주소로 열어 주세요. 그 주소가 있으면 가계부를 보고 고칠 수 있습니다.");
+    const entered = await postJson("/api/share", {});
+    if (entered.response.ok && entered.body?.open) {
+      await openBook("");
+      return;
+    }
+    showGate(messageFrom(entered.body, "가계부를 열지 못했습니다."));
   } catch {
     setStatus("화면을 열었습니다.");
   }

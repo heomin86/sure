@@ -1,6 +1,7 @@
 import { bookStage, isAppOwner, viewerFrom } from "../lib/access.js";
 import {
   attemptBucket,
+  bookIsReady,
   createShareSession,
   deleteShareSession,
   deliveryToken,
@@ -33,10 +34,14 @@ export async function POST(request) {
   const body = await readBody(request);
   if (body.error) return json({ error: body.error }, body.status);
   const token = typeof body.value.token === "string" ? body.value.token.trim() : "";
-  if (!token) return json({ error: "받은 주소로 열어 주세요." }, 403);
   const bucket = attemptBucket(request);
   try {
     const stage = await bookStage(request);
+    if (!token) {
+      if (!(await bookIsReady(stage))) return json({ error: "가계부가 아직 없습니다." }, 403);
+      const session = await createShareSession(stage);
+      return json({ open: true }, 200, { "set-cookie": sessionCookie(session, request) });
+    }
     const result = await enterWithToken(stage, token, bucket);
     if (!result.ok) return json({ error: result.error }, result.status);
     const session = await createShareSession(stage);
